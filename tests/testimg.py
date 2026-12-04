@@ -14,7 +14,7 @@ pyautogui.PAUSE = 2
 time.sleep(2)
 # TaskBuilder.offset_click('战略',offset_x=0,offset_y=100)
 
-result = find_image('血清_2.png')   # 或传列表 ['公会', '签到']
+result = find_image('复制.png')   # 或传列表 ['公会', '签到']
 
 if result:
     # 方法1：属性访问

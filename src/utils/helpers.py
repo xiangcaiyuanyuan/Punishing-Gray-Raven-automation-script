@@ -1,10 +1,16 @@
 import sys
 import os
 import time
+import cv2
 import pyautogui
 import pygetwindow as gw
 from PIL import Image
+from pyscreeze import Box
 import numpy as np
+from core.backend import get_backend
+from utils.logger import get_logger
+
+logger = get_logger()
 
 CONFIDENCE_THRESHOLD = 0.7
 
@@ -52,13 +58,14 @@ def _get_client_size(hwnd):
         return None
 
 
-def _find_game_window(title_key='战双帕弥什'):
+def _find_game_window(title_key='战双帕弥什', restore_minimized=True):
     """查找游戏窗口，返回客户区尺寸 (width, height)；找不到返回 (None, None)。
 
     处理逻辑：
     1. 标题含关键字的窗口中，优先选「未最小化且面积最大」的；
-    2. 全部最小化时，选第一个并先 restore() 还原，再读取尺寸
-       （最小化窗口 pygetwindow 报 237x39 之类的无效尺寸）；
+    2. 全部最小化时，若 restore_minimized 为 True 则先 restore() 还原再读取尺寸
+       （最小化窗口 pygetwindow 报 237x39 之类的无效尺寸）；后台模式传 False，
+       因为 restore 可能把游戏窗口拉到前台；
     3. 读取「客户区」尺寸（渲染区域），而非含标题栏/边框的外框尺寸
        —— 外框尺寸会让缩放系数偏大约 1-2%，导致模板匹配置信度不足；
     4. 都没找到则打印可见窗口标题便于排查。
@@ -72,6 +79,8 @@ def _find_game_window(title_key='战双帕弥什'):
             w = max(candidates, key=lambda x: x.width * x.height)
 
             if w.isMinimized:
+                if not restore_minimized:
+                    return None, None
                 # 最小化 → 还原后窗口尺寸才有效
                 try:
                     w.restore()
@@ -100,11 +109,12 @@ def _find_game_window(title_key='战双帕弥什'):
     return None, None
 
 
-def init_image_scale(window_title='战双帕弥什'):
+def init_image_scale(window_title='战双帕弥什', restore_minimized=True):
     """启动时检测游戏窗口分辨率，计算模板缩放系数。
 
     若找到游戏窗口则以窗口尺寸为基准，找不到则退回全屏尺寸。
     分辨率与参考分辨率一致时系数为 1.0（不缩放）。
+    restore_minimized=False 供后台模式使用，避免还原窗口时抢焦点。
     """
     global _scale_x, _scale_y
 
@@ -114,8 +124,10 @@ def init_image_scale(window_title='战双帕弥什'):
         source = '手动指定'
     else:
         # 优先用游戏窗口尺寸
-        cur_w, cur_h = _find_game_window(window_title)
+        cur_w, cur_h = _find_game_window(window_title, restore_minimized=restore_minimized)
         source = '游戏窗口' if cur_w else None
+        if cur_w:
+            logger.debug(f"[图像] 客户区 {cur_w}x{cur_h}，开始计算模板缩放系数")
 
     # 窗口未找到或尺寸异常（如最小化时接近 0）→ 退回全屏尺寸
     min_valid = 640   # 小于此宽度视为无效窗口（最小化/误检测）
@@ -182,18 +194,41 @@ def set_confidence(value):
     return CONFIDENCE_THRESHOLD
 
 
-def find_image(img_names):
+def _to_gray(img):
+    """把 PIL 图片 / numpy 数组统一转成 OpenCV 灰度图（与 pyscreeze 内部一致）"""
+    if hasattr(img, 'convert'):
+        img = np.array(img.convert('RGB'))[:, :, ::-1]   # RGB -> BGR
+        return cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    if len(img.shape) == 3:
+        return cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    return img
+
+
+def find_image(img_names, log_result=True):
     """
     在屏幕上查找图片，支持单个字符串或字符串列表。
     返回第一个成功匹配的坐标区域 (left, top, width, height)，
     如果全部未找到则返回 None。
     自动补全 .png 后缀。
+
+    log_result: 是否把每次匹配的实际置信度写入日志。
+                暂停监控每 0.1 秒调用一次，传 False 避免刷屏。
     """
     # 统一转为列表处理
     if isinstance(img_names, str):
         img_names = [img_names]
     elif not isinstance(img_names, list):
         return None   # 非法输入
+
+    # 截屏一次，供本次所有候选模板复用（截图来源由当前后端决定）
+    try:
+        screen = get_backend().capture()
+        if screen is None:
+            return None
+        haystack = _to_gray(screen)
+    except Exception as e:
+        print(f"[警告] 截屏失败: {e}")
+        return None
 
     for name in img_names:
         if not isinstance(name, str):
@@ -206,12 +241,25 @@ def find_image(img_names):
             pil_img = Image.open(img_path)
             # 根据当前窗口分辨率缩放模板，再交给屏幕匹配
             pil_img = _scaled_template(pil_img)
-            np_img = np.array(pil_img)
-            result = pyautogui.locateOnScreen(np_img, confidence=CONFIDENCE_THRESHOLD)
-            if result is not None:
-                return result   # 找到即返回
-        except pyautogui.ImageNotFoundException:
-            continue
+            needle = _to_gray(pil_img)
+
+            if haystack.shape[0] < needle.shape[0] or haystack.shape[1] < needle.shape[1]:
+                raise ValueError('模板尺寸大于屏幕截图')
+
+            # 与 pyscreeze 相同的算法，额外保留实际匹配分数
+            result = cv2.matchTemplate(haystack, needle, cv2.TM_CCOEFF_NORMED)
+
+            # 与 pyscreeze 一致：取扫描顺序第一个超过阈值的位置（重复图案时保持原行为）
+            above = np.argwhere(result > CONFIDENCE_THRESHOLD)
+            if len(above) > 0:
+                y, x = above[0]
+                score = result[y, x]
+                if log_result:
+                    logger.debug(f"[图像] 匹配成功 {name}（置信度 {score:.3f}，位置 {x},{y}）")
+                return Box(x, y, needle.shape[1], needle.shape[0])
+
+            if log_result:
+                logger.debug(f"[图像] 匹配失败 {name}（最高置信度 {result.max():.3f}）")
         except (OSError, ValueError) as e:
             print(f"[警告] 查找图片失败 {name}: {e}")
             continue

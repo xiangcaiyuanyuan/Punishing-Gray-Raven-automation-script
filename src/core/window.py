@@ -4,9 +4,8 @@ import time
 import sys
 import os
 import json
-import pyautogui
-import pygetwindow as gw
-from tasks.task_modules import DEFAULT_MODULE
+from core.backend import get_backend, set_backend, ForegroundBackend, BackgroundBackend
+from tasks.task_modules import DEFAULT_MODULE, BACKGROUND_INCOMPATIBLE
 from utils.logger import get_logger
 
 logger = get_logger()
@@ -80,6 +79,7 @@ class StatusWindow:
         self.is_running = False
         self.is_paused = False
         self.pause_event = None
+        self.background_var = tk.BooleanVar(value=False)
 
         self._create_widgets()
 
@@ -194,9 +194,9 @@ class StatusWindow:
 
             card.columnconfigure(c, weight=1)
 
-        # 动态高度
+        # 动态高度（额外预留后台模式复选框的高度）
         extra = max(0, rows - 1) * 42
-        new_h = WINDOW_HEIGHT + extra
+        new_h = WINDOW_HEIGHT + extra + 30
         self._center_and_resize(self.root, WINDOW_WIDTH, new_h)
 
         # 提示：当前选中什么
@@ -213,6 +213,21 @@ class StatusWindow:
         # ═══ 启动按钮 ═══
         btn_box = tk.Frame(root_frame, bg=COLORS['bg'])
         btn_box.pack(fill=tk.X, pady=(2, 4))
+
+        self.bg_checkbox = tk.Checkbutton(
+            btn_box,
+            text="后台模式（游戏窗口可被遮挡，不抢焦点）",
+            variable=self.background_var,
+            font=('Microsoft YaHei', 8),
+            fg=COLORS['text_secondary'],
+            bg=COLORS['bg'],
+            activebackground=COLORS['bg'],
+            activeforeground=COLORS['fg'],
+            selectcolor=COLORS['card_bg'],
+            border=0,
+            cursor='hand2'
+        )
+        self.bg_checkbox.pack(pady=(0, 4))
 
         self.start_button = tk.Button(
             btn_box,
@@ -280,7 +295,8 @@ class StatusWindow:
     # ── 模块提示 ──
 
     def _update_module_hint(self):
-        self.module_hint.config(text=f"当前选择：{self.selected_module}")
+        suffix = '（不支持后台模式）' if self.selected_module in BACKGROUND_INCOMPATIBLE else ''
+        self.module_hint.config(text=f"当前选择：{self.selected_module}{suffix}")
 
     # ── 按钮 Hover ──
 
@@ -297,6 +313,11 @@ class StatusWindow:
     def _on_module_change(self):
         old = self.selected_module
         self.selected_module = self.module_var.get()
+        incompatible = self.selected_module in BACKGROUND_INCOMPATIBLE
+        if incompatible:
+            self.background_var.set(False)
+        if hasattr(self, 'bg_checkbox'):
+            self.bg_checkbox.config(state='disabled' if incompatible else 'normal')
         self._update_module_hint()
         logger.debug(f"模块切换: {old} -> {self.selected_module}")
         pf = get_progress_file_path()
@@ -309,7 +330,15 @@ class StatusWindow:
         if self.is_running:
             return
 
+        if self.background_var.get() and self.selected_module in BACKGROUND_INCOMPATIBLE:
+            messagebox.showwarning(
+                "后台模式",
+                f"「{self.selected_module}」暂不支持后台模式，请取消勾选或选择其它模块。"
+            )
+            return
+
         logger.debug(f"点击开始按钮，当前选择模块: {self.selected_module}")
+        logger.info(f"启动模式: {'后台（PostMessage，不抢焦点）' if self.background_var.get() else '前台（pyautogui）'}")
 
         self.is_interrupted = False
         self.start_index = 0
@@ -351,31 +380,39 @@ class StatusWindow:
         self.root.after(500, self._start_automation)
 
     def _start_automation(self):
+        # 先选择后端：部分模块（如归途之旅）在构建任务时需要知道当前模式
+        try:
+            backend = BackgroundBackend() if self.background_var.get() else ForegroundBackend()
+            set_backend(backend)
+        except Exception as e:
+            self._show_result_window("无法启动后台模式", str(e), COLORS['error'], "✕")
+            return
+
+        # 再构建任务列表：部分模块会在此弹窗询问，需在最小化窗口之前完成
+        from tasks.task_modules import TASK_MODULES
+        module_info = TASK_MODULES.get(self.selected_module, TASK_MODULES[DEFAULT_MODULE])
+        tasks = module_info['tasks']
+        if callable(tasks):
+            try:
+                tasks = tasks()
+            except Exception as e:
+                self._show_result_window("无法启动任务", str(e), COLORS['error'], "✕")
+                return
+
         self.root.iconify()
         time.sleep(0.5)
 
-        try:
-            win = gw.getWindowsWithTitle('战双帕弥什')
-            if win:
-                # 若窗口被最小化则先还原，否则点击/截图都落在桌面上
-                if win[0].isMinimized:
-                    try:
-                        win[0].restore()
-                        time.sleep(0.5)
-                    except Exception:
-                        pass
-                win[0].activate()
-                time.sleep(0.5)
-            else:
-                pyautogui.click(pyautogui.size()[0] // 2, pyautogui.size()[1] // 2)
-        except Exception:
-            pyautogui.click(pyautogui.size()[0] // 2, pyautogui.size()[1] // 2)
-
-        time.sleep(1)
+        if not backend.ensure_ready():
+            self._show_result_window(
+                "无法启动后台模式",
+                "请先启动游戏，并保持窗口未最小化（可以被其它窗口遮挡，但不能最小化）。",
+                COLORS['error'], "✕"
+            )
+            return
 
         logger.debug(f"_start_automation 调用 run_automation，传递 module: {self.selected_module}")
         from main import run_automation
-        run_automation(self, self.selected_module, self.start_index)
+        run_automation(self, self.selected_module, self.start_index, tasks)
 
     # ── 状态更新 ──
 
@@ -513,24 +550,20 @@ class StatusWindow:
             if elapsed > timeout:
                 logger.warning(f"等待超时({timeout}秒)，尝试ESC唤醒")
 
-                old_pause = pyautogui.PAUSE
-                pyautogui.PAUSE = 0
-                try:
-                    pyautogui.press('esc')
+                backend = get_backend()
+                with backend.no_pause():
+                    backend.press('esc')
                     time.sleep(0.8)
 
                     from utils.helpers import find_image
-                    still = any(find_image(img) is not None
-                                for img in ['加载中', '升级'])
+                    still = find_image(['加载中', '升级']) is not None
 
-                    if not still:
-                        logger.info("ESC唤醒成功，恢复执行")
-                        self.pause_event.set()
-                        break
-                    else:
-                        logger.info("仍在loading，重置计时器继续等待...")
-                        start = time.time()
-                finally:
-                    pyautogui.PAUSE = old_pause
+                if not still:
+                    logger.info("ESC唤醒成功，恢复执行")
+                    self.pause_event.set()
+                    break
+                else:
+                    logger.info("仍在loading，重置计时器继续等待...")
+                    start = time.time()
 
             self.pause_event.wait(timeout=1.0)

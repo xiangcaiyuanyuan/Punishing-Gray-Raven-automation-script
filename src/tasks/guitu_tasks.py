@@ -1,4 +1,6 @@
 import time
+import tkinter as tk
+from tkinter import messagebox
 
 import pyautogui
 import pygetwindow as gw
@@ -8,6 +10,11 @@ from core.task_builder import TaskBuilder
 
 def switch_to_game_window():
     """还原并激活游戏窗口到前台（与启动自动化时的逻辑一致）"""
+    from core.backend import get_backend
+    if get_backend().is_background:
+        # 后台模式不抢焦点，无需切换窗口
+        return
+
     try:
         win = gw.getWindowsWithTitle('战双帕弥什')
         if win:
@@ -27,14 +34,59 @@ def switch_to_game_window():
     time.sleep(1)
 
 
+def close_copy_window():
+    """关闭复制邀请码时打开的外部窗口（仅前台模式）"""
+    from core.backend import get_backend
+    if get_backend().is_background:
+        return
+    pyautogui.hotkey('alt', 'f4')
+
+
+def _ask_code_copied():
+    """启动时询问邀请码是否已复制：是 → 跳过打开归途并复制的步骤"""
+    from core.backend import get_backend
+    background = get_backend().is_background
+
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        if background:
+            text = ('后台模式下无法操作「归途」打开的外部窗口。\n'
+                    '请确认邀请码已经复制（可在前台模式或手动复制）。\n\n'
+                    '邀请码是否已经复制？')
+        else:
+            text = ('邀请码是否已经复制？\n\n'
+                    '是：跳过「打开归途 → 复制邀请码」步骤\n'
+                    '否：自动执行复制流程')
+        return messagebox.askyesno('归途之旅', text)
+    finally:
+        root.destroy()
+
+
 def create_guitu_tasks():
-    tasks = [
-        TaskBuilder.reset_menu(),
-        TaskBuilder.click('归途'),
-        TaskBuilder.wait(timeout=5),
-        TaskBuilder.click('复制'),
-        {'type': 'call', 'func': switch_to_game_window, 'desc': '切回游戏窗口'},
-        TaskBuilder.key_press('enter'),
+    from core.backend import get_backend
+    background = get_backend().is_background
+
+    tasks = [TaskBuilder.reset_menu()]
+
+    copied = _ask_code_copied()
+    if not copied and background:
+        raise RuntimeError(
+            '后台模式无法操作「打开归途 → 复制邀请码」的外部窗口。\n'
+            '请先手动复制邀请码（或切换到前台模式完成复制），然后重新运行并选择「是」。'
+        )
+
+    if not copied:
+        tasks.extend([
+            TaskBuilder.click('归途'),
+            TaskBuilder.wait(timeout=5),
+            TaskBuilder.click('复制'),
+            {'type': 'call', 'func': close_copy_window, 'desc': '关闭复制窗口'},
+            {'type': 'call', 'func': switch_to_game_window, 'desc': '切回游戏窗口'},
+        ])
+
+    tasks.extend([
+        TaskBuilder.key_press('enter',2),
         TaskBuilder.offset_click('频道', offset_y=50),
         TaskBuilder.choice(TaskBuilder.click('回归')),
         TaskBuilder.click('确定_2'),
@@ -45,7 +97,5 @@ def create_guitu_tasks():
                 TaskBuilder.key_press('enter',press_times=2),
             )
         )
-    ]
+    ])
     return tasks
-
-GUITU_TASKS = create_guitu_tasks()

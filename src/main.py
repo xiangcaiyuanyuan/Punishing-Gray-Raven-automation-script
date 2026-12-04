@@ -6,6 +6,7 @@ import threading
 import traceback
 from pynput import keyboard as kb_listener
 from tasks.task_modules import TASK_MODULES, DEFAULT_MODULE
+from core.backend import get_backend
 from core.window import StatusWindow, get_progress_file_path
 from core.executor import execute_task
 from utils.helpers import find_image, init_image_scale
@@ -31,7 +32,8 @@ def pause_monitor(window, pause_images, stop_event):
 
     while not window.is_interrupted and not stop_event.is_set():
         try:
-            is_loading = any(find_image(img) is not None for img in pause_images)
+            # 一次截屏检测所有候选图，避免每张图重复截图
+            is_loading = find_image(pause_images, log_result=False) is not None
 
             if is_loading:
                 consecutive_loading += 1
@@ -48,18 +50,17 @@ def pause_monitor(window, pause_images, stop_event):
                     window.is_paused = False
                     window.pause_event.set()
 
-        except pyautogui.ImageNotFoundException:
+        except Exception:
             consecutive_loading = 0
-        except Exception as e:
-            pass
 
-        time.sleep(0.1)
+        # 后台模式单次截图/匹配更重，适当降低轮询频率
+        time.sleep(0.2 if get_backend().is_background else 0.1)
 
 
-def run_automation(window, module_key=DEFAULT_MODULE, start_index=0):
+def run_automation(window, module_key=DEFAULT_MODULE, start_index=0, tasks=None):
     """执行自动化任务"""
-    # 游戏窗口已激活，检测分辨率并设置模板缩放系数
-    init_image_scale()
+    # 检测分辨率并设置模板缩放系数（后台模式不还原最小化窗口，避免抢焦点）
+    init_image_scale(restore_minimized=not get_backend().is_background)
 
     pause_image = ['加载中', '升级']
     stop_event = threading.Event()
@@ -69,7 +70,11 @@ def run_automation(window, module_key=DEFAULT_MODULE, start_index=0):
     try:
         module_info = TASK_MODULES.get(module_key, TASK_MODULES[DEFAULT_MODULE])
         module_name = module_key
-        tasks = module_info['tasks']
+        if tasks is None:
+            tasks = module_info['tasks']
+            # 部分模块的任务列表在运行时才构建（如归途之旅需先询问邀请码是否已复制）
+            if callable(tasks):
+                tasks = tasks()
 
         logger.debug(f"run_automation 接收到的 module_key: {module_key}")
         logger.debug(f"解析后的 module_name: {module_name}")

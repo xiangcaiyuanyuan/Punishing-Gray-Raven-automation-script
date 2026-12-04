@@ -1,13 +1,11 @@
 import time
 import random
-import pyautogui
+from core.backend import get_backend
 from utils.helpers import find_image, set_confidence
 from utils.logger import get_logger
 
 logger = get_logger()
 
-# 鼠标点击后偏移量（避免遮挡识别区域）
-MOVE_OFFSET = 20
 # 点击位置随机噪声范围（±px，模拟人类点击防止脚本检测）
 CLICK_NOISE = 5
 
@@ -29,8 +27,8 @@ def execute_mouse_action(img_name, click_times=1, interval=1, offset_x=0, offset
 
         if click_times >= 0:
             # 一步到位：移动到目标并点击（不单独调用 moveTo）
-            pyautogui.click(target_x, target_y, clicks=click_times, interval=interval)
-            pyautogui.moveRel(MOVE_OFFSET, MOVE_OFFSET)
+            logger.debug(f"[操作] 点击 {img_name} @ ({target_x}, {target_y})")
+            get_backend().click(target_x, target_y, clicks=click_times, interval=interval)
         return True
 
     if window and should_exit:
@@ -43,16 +41,12 @@ def execute_key_press(key, press_times=1, interval=1, window=None, should_exit=T
     if window:
         window.wait_if_paused()
 
+    backend = get_backend()
     if isinstance(key, list):
         key_list = [str(k).strip().lower() for k in key]
-        old_pause = pyautogui.PAUSE
-        pyautogui.PAUSE = 0
-        try:
-            pyautogui.hotkey(*key_list)
-        finally:
-            pyautogui.PAUSE = old_pause
+        backend.hotkey(*key_list)
     else:
-        pyautogui.press(key, presses=press_times, interval=interval)
+        backend.press(key, presses=press_times, interval=interval)
     return True
 
 
@@ -70,22 +64,10 @@ def execute_offset_click(img_name, click_times=1, offset_x=0, offset_y=0, window
 
 def move_character(sec_a, sec_w, sec_d, sec_s):
     """按 WASD 方向移动角色，参数为各方向按住时长（秒）"""
-    def move(key, seconds):
-        if seconds <= 0:
-            return
-        old_pause = pyautogui.PAUSE
-        pyautogui.PAUSE = 0
-        try:
-            pyautogui.keyDown(key)
-            time.sleep(seconds)
-            pyautogui.keyUp(key)
-        finally:
-            pyautogui.PAUSE = old_pause
-
-    move('a', sec_a)
-    move('w', sec_w)
-    move('d', sec_d)
-    move('s', sec_s)
+    backend = get_backend()
+    for key, seconds in (('a', sec_a), ('w', sec_w), ('d', sec_d), ('s', sec_s)):
+        if seconds > 0:
+            backend.hold(key, seconds)
 
 
 def execute_scroll(amount, img_name=None, window=None, should_exit=True):
@@ -93,37 +75,18 @@ def execute_scroll(amount, img_name=None, window=None, should_exit=True):
     if window:
         window.wait_if_paused()
 
+    x = y = None
     if img_name:
         address = find_image(img_name)
         if address:
-            center_x = address.left + address.width // 2
-            center_y = address.top + address.height // 2
-
-            old_pause = pyautogui.PAUSE
-            pyautogui.PAUSE = 0
-            try:
-                pyautogui.moveTo(center_x, center_y, duration=0)
-            finally:
-                pyautogui.PAUSE = old_pause
+            x = address.left + address.width // 2
+            y = address.top + address.height // 2
         else:
             if window and should_exit:
                 window.root.after(0, lambda: window.show_failed(f"未检索到图片: {img_name}"))
             return False
 
-    step = 50
-    remaining = amount
-
-    old_pause = pyautogui.PAUSE
-    pyautogui.PAUSE = 0.05
-    try:
-        while abs(remaining) >= step:
-            pyautogui.scroll(step if remaining > 0 else -step)
-            remaining -= step if remaining > 0 else -step
-        if remaining != 0:
-            pyautogui.scroll(remaining)
-    finally:
-        pyautogui.PAUSE = old_pause
-
+    get_backend().scroll(amount, x, y)
     return True
 
 
@@ -251,22 +214,21 @@ def execute_task(task, window, should_exit=True):
             target = task.get('target_image')
             interval = task.get('interval', 0.5)
             max_attempts = task.get('max_attempts')
-            pyautogui.PAUSE = 0
+            backend = get_backend()
             attempt = 0
-            while max_attempts is None or attempt < max_attempts:
-                if window and window.check_interrupt():
-                    pyautogui.PAUSE = 1
-                    return True
-                if window:
-                    window.wait_if_paused()
+            with backend.no_pause():
+                while max_attempts is None or attempt < max_attempts:
+                    if window and window.check_interrupt():
+                        return True
+                    if window:
+                        window.wait_if_paused()
 
-                if find_image(target):
-                    pyautogui.PAUSE = 1
-                    return True
+                    if find_image(target):
+                        return True
 
-                attempt += 1
-                pyautogui.press(key)
-                time.sleep(interval)
+                    attempt += 1
+                    backend.press(key)
+                    time.sleep(interval)
 
         elif task_type == 'call':
             task['func']()

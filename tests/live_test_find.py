@@ -20,7 +20,7 @@ import numpy as np
 import utils.helpers as helpers
 
 # 目标图片（命令行参数，默认 血清_1）
-img_name = sys.argv[1] if len(sys.argv) > 1 else '情报'
+img_name = sys.argv[1] if len(sys.argv) > 1 else '复制'
 if '.' not in img_name:
     img_name += '.png'
 

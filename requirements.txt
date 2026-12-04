@@ -6,6 +6,9 @@ pillow==12.3.0
 numpy==2.5.0
 # 图像匹配使用 confidence 参数时必须依赖 OpenCV（由 pyscreeze 调用）
 opencv-python==5.0.0.93
+# 后台模式：PrintWindow 截屏 + PostMessage 输入
+pywin32==312
 
 # 打包依赖（python src/build.py 使用，运行程序本身不需要）
 pyinstaller==6.22.3
+# 说明：windows-capture 仅 tests/test_background_capture.py 的 WGC 对比测试使用，不是运行时依赖
