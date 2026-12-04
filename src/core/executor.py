@@ -44,7 +44,11 @@ def execute_key_press(key, press_times=1, interval=1, window=None, should_exit=T
     backend = get_backend()
     if isinstance(key, list):
         key_list = [str(k).strip().lower() for k in key]
-        backend.hotkey(*key_list)
+        if key_list == ['ctrl', 'v']:
+            # 后台模式下组合键无效，改为读剪贴板逐字符输入（前台模式等价 ctrl+v）
+            backend.paste()
+        else:
+            backend.hotkey(*key_list)
     else:
         backend.press(key, presses=press_times, interval=interval)
     return True

@@ -44,7 +44,7 @@ class ForegroundBackend:
         pyautogui.click(x, y, clicks=clicks, interval=interval)
         pyautogui.moveRel(MOVE_OFFSET, MOVE_OFFSET)
 
-    def press(self, key, presses=1, interval=1):
+    def press(self, key, presses=1, interval=0):
         pyautogui.press(key, presses=presses, interval=interval)
 
     def hotkey(self, *keys):
@@ -54,6 +54,10 @@ class ForegroundBackend:
             pyautogui.hotkey(*keys)
         finally:
             pyautogui.PAUSE = old_pause
+
+    def paste(self):
+        """粘贴剪贴板内容（前台模式 = ctrl+v）"""
+        self.hotkey('ctrl', 'v')
 
     def key_down(self, key):
         pyautogui.keyDown(key)
@@ -160,6 +164,7 @@ class BackgroundBackend:
     def __init__(self, title_key=GAME_WINDOW_TITLE):
         try:
             import win32api
+            import win32clipboard
             import win32con
             import win32gui
             import win32ui
@@ -167,6 +172,7 @@ class BackgroundBackend:
             raise ImportError('后台模式需要 pywin32，请执行: py -m pip install pywin32') from e
 
         self._win32api = win32api
+        self._win32clipboard = win32clipboard
         self._win32con = win32con
         self._win32gui = win32gui
         self._win32ui = win32ui
@@ -370,17 +376,23 @@ class BackgroundBackend:
         msg = c.WM_KEYDOWN if down else c.WM_KEYUP
         self._win32gui.PostMessage(hwnd, msg, vk, self._key_lparam(vk, not down))
 
-    def press(self, key, presses=1, interval=1):
+    def press(self, key, presses=1, interval=0):
         hwnd = self._resolve_hwnd()
         if not hwnd:
             return
         vk = self._vk(key)
-        for i in range(max(1, presses)):
-            if i:
-                time.sleep(interval)
+        text = str(key)
+        # 可打印单字符：额外投递 WM_CHAR，供游戏内文本框接收
+        is_text = len(text) == 1 and text.isprintable() and ord(text) >= 0x20
+        for _ in range(max(1, presses)):
             self._post_key(hwnd, vk, down=True)
             time.sleep(0.03)
             self._post_key(hwnd, vk, down=False)
+            if is_text:
+                self._win32gui.PostMessage(hwnd, self._win32con.WM_CHAR, ord(text), 1)
+                time.sleep(0.02)
+            # 与 pyautogui.press 一致：每次按键后（含最后一次）都等待 interval
+            time.sleep(interval)
         self._pause()
 
     def hotkey(self, *keys):
@@ -395,6 +407,36 @@ class BackgroundBackend:
             self._post_key(hwnd, vk, down=False)
             time.sleep(0.02)
         self._pause()
+
+    def type_text(self, text):
+        """逐字符投递 WM_CHAR（Unity 文本框只接收字符消息，组合键无效）"""
+        hwnd = self._resolve_hwnd()
+        if not hwnd or not text:
+            return
+        c = self._win32con
+        for ch in text:
+            code = ord(ch)
+            if code == 0x0D or code == 0x0A:
+                continue
+            self._win32gui.PostMessage(hwnd, c.WM_CHAR, code, 1)
+            time.sleep(0.01)
+
+    def paste(self):
+        """读取剪贴板并逐字符输入（替代 ctrl+v，规避组合键不生效）"""
+        try:
+            self._win32clipboard.OpenClipboard()
+            try:
+                text = self._win32clipboard.GetClipboardData(self._win32clipboard.CF_UNICODETEXT)
+            finally:
+                self._win32clipboard.CloseClipboard()
+        except Exception as e:
+            logger.warning(f'[后台] 读取剪贴板失败: {e}')
+            return
+
+        text = (text or '').replace('\r', '').replace('\n', '')
+        logger.debug(f'[后台] 粘贴剪贴板内容：{len(text)} 个字符')
+        self.type_text(text)
+        self._pause()   # 对齐前台 hotkey('ctrl', 'v') 的 PAUSE
 
     def key_down(self, key):
         hwnd = self._resolve_hwnd()

@@ -85,17 +85,24 @@ def create_guitu_tasks():
             {'type': 'call', 'func': switch_to_game_window, 'desc': '切回游戏窗口'},
         ])
 
-    tasks.extend([
-        TaskBuilder.key_press('enter',2),
+    tail = [
+        TaskBuilder.key_press('enter', 2),
         TaskBuilder.offset_click('频道', offset_y=50),
         TaskBuilder.choice(TaskBuilder.click('回归')),
         TaskBuilder.click('确定_2'),
         TaskBuilder.key_press('enter'),
+    ]
+    if background:
+        # 后台模式下 Enter 只打开聊天面板、不一定让输入框获得焦点，
+        # 需要点击输入框（模板仅在输入框为空时出现）再粘贴
+        tail.append(TaskBuilder.click('聊天输入'))
+    tail.append(
         TaskBuilder.loop(
             TaskBuilder.combo(
                 TaskBuilder.key_press(['ctrl', 'v']),
-                TaskBuilder.key_press('enter',press_times=2),
+                TaskBuilder.key_press('enter', press_times=2),
             )
         )
-    ])
+    )
+    tasks.extend(tail)
     return tasks
