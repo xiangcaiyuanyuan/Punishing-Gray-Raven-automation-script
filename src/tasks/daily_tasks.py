@@ -1,7 +1,7 @@
 """
     日常任务流程：
 """
-from KyrieAuto.src.core.task_builder import TaskBuilder, create_claim_task
+from core.task_builder import TaskBuilder, create_claim_task
 
 
 def create_daily_tasks():
@@ -139,21 +139,57 @@ def create_daily_tasks():
         ),
 
         # --- 任务领取 ---
+        # create_claim_task(),
+        # TaskBuilder.key_press('esc'),
+        #
+        # TaskBuilder.click('血清_1'),
+        # TaskBuilder.check(
+        #     image='血清_2',
+        #     success_task=TaskBuilder.combo(
+        #         TaskBuilder.choice(TaskBuilder.click('血清_3', 5, interval=0.1)),
+        #         TaskBuilder.choice(TaskBuilder.click('血清_2', 5, interval=0.1)),
+        #         TaskBuilder.check(
+        #             image='血清_2',
+        #             success_task=TaskBuilder.combo(
+        #                 TaskBuilder.choice(TaskBuilder.click('血清_3', 5,interval=0.1)),
+        #                 TaskBuilder.choice(TaskBuilder.click('血清_2', 5,interval=0.1)),
+        #                 TaskBuilder.click('确定_2'),
+        #             ),
+        #             fail_task=None
+        #         ),
+        #         TaskBuilder.key_press('esc'),
+        #     ),
+        #     fail_task=None
+        # ),
+        # TaskBuilder.key_press('esc'),      #方案弃用
         create_claim_task(),
         TaskBuilder.key_press('esc'),
+        TaskBuilder.click('仓库'),
+        TaskBuilder.choice(TaskBuilder.click('道具')),
 
-        TaskBuilder.click('血清_1'),
         TaskBuilder.check(
-            image='血清_2',
-            success_task=TaskBuilder.combo(
-                TaskBuilder.choice(TaskBuilder.click('血清_3', 2)),
-                TaskBuilder.choice(TaskBuilder.click('血清_2', 2)),
-                TaskBuilder.click('确定_2'),
-                TaskBuilder.key_press('esc')
+            image = '血清_2',
+            success_task = TaskBuilder.combo(
+                TaskBuilder.click('血清_2'),
+                TaskBuilder.click('加号',5,0.1),
+                TaskBuilder.click('使用'),
+                TaskBuilder.key_press('esc'),
+                TaskBuilder.check(
+                    image = '血清_2',
+                    success_task = TaskBuilder.combo(
+                        TaskBuilder.click('血清_2'),
+                        TaskBuilder.click('加号',5,0.1),
+                        TaskBuilder.click('使用'),
+                        TaskBuilder.key_press('esc'),
+                    ),
+                    fail_task = None
+                ),
             ),
-            fail_task=None
+            fail_task = None
         ),
         TaskBuilder.key_press('esc'),
+
+
 
         # --- 战斗资源 (拟战) ---
         TaskBuilder.click('战斗'),

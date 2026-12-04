@@ -1,7 +1,7 @@
 """
     矿区流程：
 """
-from KyrieAuto.src.core.task_builder import TaskBuilder
+from core.task_builder import TaskBuilder
 
 
 def create_kuangqu_tasks():

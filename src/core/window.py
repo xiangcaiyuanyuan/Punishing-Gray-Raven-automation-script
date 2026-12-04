@@ -156,7 +156,7 @@ class StatusWindow:
                  ).pack(anchor=tk.W)
 
         tk.Label(root_frame,
-                 text="B站：小圆香菜圆圆         抖音：可乐香菜圆圆",
+                 text="B站：椰果香菜圆圆         抖音：可乐香菜圆圆",
                  font=('Microsoft YaHei', 10),
                  fg=COLORS['text_secondary'], bg=COLORS['bg']
                  ).pack(anchor=tk.W, pady=(2, 0))
@@ -374,7 +374,7 @@ class StatusWindow:
         time.sleep(1)
 
         logger.debug(f"_start_automation 调用 run_automation，传递 module: {self.selected_module}")
-        from KyrieAuto.src.main import run_automation
+        from main import run_automation
         run_automation(self, self.selected_module, self.start_index)
 
     # ── 状态更新 ──

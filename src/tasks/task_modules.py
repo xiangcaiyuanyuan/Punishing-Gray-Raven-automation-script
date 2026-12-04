@@ -1,10 +1,10 @@
-from KyrieAuto.src.tasks.daily_tasks import DAILY_TASKS
-from KyrieAuto.src.tasks.huantong_tasks import HUANTONG_TASKS
-from KyrieAuto.src.tasks.fenzheng_tasks import FENZHENG_TASKS
-from KyrieAuto.src.tasks.guitu_tasks import GUITU_TASKS
-from KyrieAuto.src.tasks.kuangqu_tasks import KUANGQU_TASKS
-from KyrieAuto.src.tasks.juzhen_tasks import JUZHEN_TASKS
-from KyrieAuto.src.tasks.hanjing_tasks import HANJING_TASKS
+from tasks.daily_tasks import DAILY_TASKS
+from tasks.huantong_tasks import HUANTONG_TASKS
+from tasks.fenzheng_tasks import FENZHENG_TASKS
+from tasks.guitu_tasks import GUITU_TASKS
+from tasks.kuangqu_tasks import KUANGQU_TASKS
+from tasks.juzhen_tasks import JUZHEN_TASKS
+from tasks.hanjing_tasks import HANJING_TASKS
 
 TASK_MODULES = {
     '日常任务': {'tasks': DAILY_TASKS},

@@ -1,7 +1,7 @@
 """
     幻痛囚笼流程：
 """
-from KyrieAuto.src.core.task_builder import TaskBuilder, create_team_setup_logic, claim_weekly_rewards
+from core.task_builder import TaskBuilder, create_team_setup_logic, claim_weekly_rewards
 
 
 def create_group_sequence(group_config):

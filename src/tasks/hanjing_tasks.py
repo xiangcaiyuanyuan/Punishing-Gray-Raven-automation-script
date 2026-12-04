@@ -1,4 +1,4 @@
-from KyrieAuto.src.core.task_builder import TaskBuilder
+from core.task_builder import TaskBuilder
 def create_hanjing_tasks():
     task = [
         TaskBuilder.reset_menu(),

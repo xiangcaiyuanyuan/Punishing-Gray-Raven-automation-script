@@ -1,7 +1,7 @@
 """
     纷争战区流程：
 """
-from KyrieAuto.src.core.task_builder import TaskBuilder, create_team_setup_logic, claim_weekly_rewards
+from core.task_builder import TaskBuilder, create_team_setup_logic, claim_weekly_rewards
 
 
 def create_fenzheng_tasks():

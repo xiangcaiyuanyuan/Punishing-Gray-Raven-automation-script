@@ -268,6 +268,10 @@ def execute_task(task, window, should_exit=True):
                 pyautogui.press(key)
                 time.sleep(interval)
 
+        elif task_type == 'call':
+            task['func']()
+            return True
+
         elif task_type == 'set_confidence':
             old = set_confidence(task.get('value'))
             logger.info(f"匹配置信度阈值 → {task.get('value')}（原 {old:.3f}）")

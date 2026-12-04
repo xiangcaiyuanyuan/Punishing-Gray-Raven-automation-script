@@ -1,4 +1,4 @@
-from KyrieAuto.src.core.task_builder import *
+from core.task_builder import *
 def create_juzhen_tasks():
     tasks = [
         TaskBuilder.reset_menu(),
