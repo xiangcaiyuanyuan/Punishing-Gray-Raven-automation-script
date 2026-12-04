@@ -1,0 +1,11 @@
+# 运行时依赖
+pyautogui==0.9.54
+pygetwindow==0.0.9
+pynput==1.8.2
+pillow==12.3.0
+numpy==2.5.0
+# 图像匹配使用 confidence 参数时必须依赖 OpenCV（由 pyscreeze 调用）
+opencv-python==5.0.0.93
+
+# 打包依赖（python src/build.py 使用，运行程序本身不需要）
+pyinstaller==6.22.3
