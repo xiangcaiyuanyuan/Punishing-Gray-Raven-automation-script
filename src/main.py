@@ -7,9 +7,10 @@ import traceback
 from pynput import keyboard as kb_listener
 from tasks.task_modules import TASK_MODULES, DEFAULT_MODULE
 from core.backend import get_backend
+from core import coords
 from core.window import StatusWindow, get_progress_file_path
 from core.executor import execute_task
-from utils.helpers import find_image, init_image_scale
+from utils.helpers import find_image, find_image_info, init_image_scale
 from utils.logger import get_logger
 
 logger = get_logger()
@@ -33,7 +34,9 @@ def pause_monitor(window, pause_images, stop_event):
     while not window.is_interrupted and not stop_event.is_set():
         try:
             # 一次截屏检测所有候选图，避免每张图重复截图
-            is_loading = find_image(pause_images, log_result=False) is not None
+            # 加载检测不参与坐标记录/保底计数
+            is_loading = find_image(pause_images, log_result=False,
+                                    record=False, count_success=False) is not None
 
             if is_loading:
                 consecutive_loading += 1
@@ -62,11 +65,31 @@ def run_automation(window, module_key=DEFAULT_MODULE, start_index=0, tasks=None)
     # 检测分辨率并设置模板缩放系数（后台模式不还原最小化窗口，避免抢焦点）
     init_image_scale(restore_minimized=not get_backend().is_background)
 
+    # 本机坐标校准（首次/客户区尺寸变化时用锚点求解缩放与偏移）
+    backend = get_backend()
+    try:
+        size = backend.get_client_size()
+        if size:
+            def _anchor_match(name):
+                info = find_image_info(name, log_result=False,
+                                       record=False, count_success=False)
+                if not info:
+                    return None
+                box = info[0]
+                return backend.to_client(box.left + box.width // 2,
+                                         box.top + box.height // 2)
+            coords.ensure_calibration(size[0], size[1], _anchor_match)
+        else:
+            logger.warning('[坐标] 无法获取游戏客户区尺寸，跳过坐标校准')
+    except Exception as e:
+        logger.warning(f'[坐标] 校准失败: {e}')
+
     pause_image = ['加载中', '升级']
     stop_event = threading.Event()
     monitor_thread = threading.Thread(target=pause_monitor, args=(window, pause_image, stop_event), daemon=True)
     monitor_thread.start()
 
+    current_index = start_index
     try:
         module_info = TASK_MODULES.get(module_key, TASK_MODULES[DEFAULT_MODULE])
         module_name = module_key
@@ -97,6 +120,9 @@ def run_automation(window, module_key=DEFAULT_MODULE, start_index=0, tasks=None)
                 save_progress(module_key, i, is_completed=False)
                 window.root.after(0, lambda: window.show_interrupted())
                 return
+
+            current_index = i
+            coords.set_context(module_key, i)
 
             task = tasks[i]
             task_desc = get_task_description(task, i)
@@ -138,6 +164,14 @@ def run_automation(window, module_key=DEFAULT_MODULE, start_index=0, tasks=None)
                 os.remove(PROGRESS_FILE)
             window.root.after(0, window.show_completed)
 
+    except coords.FallbackAbort as e:
+        logger.error(f"任务中止: {e}")
+        try:
+            save_progress(module_key, current_index, is_completed=False)
+        except Exception:
+            pass
+        abort_msg = str(e)
+        window.root.after(0, lambda msg=abort_msg: window.show_failed(msg))
     except Exception as e:
         logger.error(f"发生未知错误: {e}")
         traceback.print_exc()
@@ -146,6 +180,8 @@ def run_automation(window, module_key=DEFAULT_MODULE, start_index=0, tasks=None)
     finally:
         # 无论完成/中断/异常，都停止 loading 监控线程，避免空转浪费资源
         stop_event.set()
+        coords.flush()
+        coords.clear_context()
 
 
 def save_progress(module_key, index, is_completed=False):
@@ -212,6 +248,16 @@ def get_task_description(task, index):
             return f"按键 [{key}] 直到 [{target}] 出现"
         elif task_type == 'call':
             return task.get('desc', '自定义操作')
+        elif task_type == 'first_click':
+            images = task.get('images', [])
+            return f"多图选择点击 ({len(images)}个候选)"
+        elif task_type == 'key_alternating':
+            return f"交替按键 {task.get('keys')} ×{task.get('groups')}"
+        elif task_type == 'grid_scan':
+            return (f"网格扫描 {task.get('rows')}×{task.get('cols')} "
+                    f"检测 [{task.get('check_image')}]")
+        elif task_type == 'loop_until_flag':
+            return "条件循环"
         elif task_type == 'set_confidence':
             return f"设置匹配阈值 {task.get('value')}"
         else:

@@ -5,6 +5,7 @@ from tasks.guitu_tasks import create_guitu_tasks
 from tasks.kuangqu_tasks import KUANGQU_TASKS
 from tasks.juzhen_tasks import JUZHEN_TASKS
 from tasks.hanjing_tasks import HANJING_TASKS
+from tasks.story_tasks import STORY_TASKS
 
 TASK_MODULES = {
     '日常任务': {'tasks': DAILY_TASKS},
@@ -15,6 +16,7 @@ TASK_MODULES = {
     '寒境曙光': {'tasks': HANJING_TASKS},
     # 任务列表在开始运行时构建（需先询问邀请码是否已复制）
     '归途之旅': {'tasks': create_guitu_tasks},
+    '剧情速通': {'tasks': STORY_TASKS},
 }
 
 DEFAULT_MODULE = next(iter(TASK_MODULES))

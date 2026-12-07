@@ -1,4 +1,4 @@
-from core.task_builder import *
+from core.task_builder import TaskBuilder
 def create_juzhen_tasks():
     tasks = [
         TaskBuilder.reset_menu(),

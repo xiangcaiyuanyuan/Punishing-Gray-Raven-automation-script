@@ -19,8 +19,11 @@ import numpy as np
 
 import utils.helpers as helpers
 
+# 匹配置信度阈值
+CONFIDENCE = 0.9
+
 # 目标图片（命令行参数，默认 血清_1）
-img_name = sys.argv[1] if len(sys.argv) > 1 else '复制'
+img_name = sys.argv[1] if len(sys.argv) > 1 else '速通_off'
 if '.' not in img_name:
     img_name += '.png'
 
@@ -33,13 +36,13 @@ print(f"自动缩放系数: {helpers._scale_x:.4f}")
 tpl = Image.open(helpers.resource_path(os.path.join('data', 'imgs', img_name)))
 scaled = helpers._scaled_template(tpl)
 np_tpl = np.array(scaled)
-print(f"模板缩放后: {scaled.width}x{scaled.height}  阈值: {helpers.CONFIDENCE_THRESHOLD}")
+print(f"模板缩放后: {scaled.width}x{scaled.height}  阈值: {CONFIDENCE}")
 
 found_box = None  # 记录最终命中的区域，用于画框
 
 # ===== 路径1：完全模拟 find_image（实时 locateOnScreen）=====
 try:
-    res = pyautogui.locateOnScreen(np_tpl, confidence=helpers.CONFIDENCE_THRESHOLD)
+    res = pyautogui.locateOnScreen(np_tpl, confidence=CONFIDENCE)
     if res:
         print(f"路径1 locateOnScreen(实时): ✅ @{res.left},{res.top} 尺寸{res.width}x{res.height}")
         found_box = found_box or res
@@ -52,7 +55,7 @@ except pyautogui.ImageNotFoundException:
 shot = pyautogui.screenshot()
 shot_np = np.array(shot)
 try:
-    res2 = pyautogui.locate(np_tpl, shot_np, confidence=helpers.CONFIDENCE_THRESHOLD)
+    res2 = pyautogui.locate(np_tpl, shot_np, confidence=CONFIDENCE)
     if res2:
         print(f"路径2 先截图再locate:      ✅ @{res2.left},{res2.top} 尺寸{res2.width}x{res2.height}")
         found_box = found_box or res2   # 路径2直接对应 shot，优先用它画框

@@ -8,6 +8,7 @@ from PIL import Image
 from pyscreeze import Box
 import numpy as np
 from core.backend import get_backend
+from core import coords
 from utils.logger import get_logger
 
 logger = get_logger()
@@ -204,25 +205,20 @@ def _to_gray(img):
     return img
 
 
-def find_image(img_names, log_result=True):
-    """
-    在屏幕上查找图片，支持单个字符串或字符串列表。
-    返回第一个成功匹配的坐标区域 (left, top, width, height)，
-    如果全部未找到则返回 None。
-    自动补全 .png 后缀。
-
-    log_result: 是否把每次匹配的实际置信度写入日志。
-                暂停监控每 0.1 秒调用一次，传 False 避免刷屏。
-    """
+def _find_first_image(img_names, high=0.8, low=0.7, log_result=True,
+                      record=True, count_success=True, with_name=False):
+    """内部实现：同一帧匹配候选列表，返回第一个命中的候选"""
     # 统一转为列表处理
     if isinstance(img_names, str):
         img_names = [img_names]
     elif not isinstance(img_names, list):
         return None   # 非法输入
 
+    backend = get_backend()
+
     # 截屏一次，供本次所有候选模板复用（截图来源由当前后端决定）
     try:
-        screen = get_backend().capture()
+        screen = backend.capture()
         if screen is None:
             return None
         haystack = _to_gray(screen)
@@ -246,21 +242,82 @@ def find_image(img_names, log_result=True):
             if haystack.shape[0] < needle.shape[0] or haystack.shape[1] < needle.shape[1]:
                 raise ValueError('模板尺寸大于屏幕截图')
 
-            # 与 pyscreeze 相同的算法，额外保留实际匹配分数
             result = cv2.matchTemplate(haystack, needle, cv2.TM_CCOEFF_NORMED)
+            # 两级都取最高分位置，避免重复图案误选
+            _, max_val, _, max_loc = cv2.minMaxLoc(result)
 
-            # 与 pyscreeze 一致：取扫描顺序第一个超过阈值的位置（重复图案时保持原行为）
-            above = np.argwhere(result > CONFIDENCE_THRESHOLD)
-            if len(above) > 0:
-                y, x = above[0]
-                score = result[y, x]
+            if max_val >= high:
+                tier = 'high'
+            elif max_val >= low:
+                tier = 'low'
+            else:
                 if log_result:
-                    logger.debug(f"[图像] 匹配成功 {name}（置信度 {score:.3f}，位置 {x},{y}）")
-                return Box(x, y, needle.shape[1], needle.shape[0])
+                    logger.debug(f"[图像] 匹配失败 {name}（最高置信度 {max_val:.3f}）")
+                continue
+
+            x, y = int(max_loc[0]), int(max_loc[1])
+            box = Box(x, y, needle.shape[1], needle.shape[0])
 
             if log_result:
-                logger.debug(f"[图像] 匹配失败 {name}（最高置信度 {result.max():.3f}）")
+                logger.debug(f"[图像] 匹配成功 {name}（置信度 {max_val:.3f}，"
+                             f"tier={tier}，位置 {x},{y}）")
+
+            # 任意任务内匹配成功都清零保底计数
+            if count_success:
+                coords.reset_fallback_counter()
+
+            # 记录坐标：
+            # - record=True：点击目标（click/offset_click/first_click）
+            # - 锚点（活动/图标/战斗）：任何任务匹配都更新，供跨机器校准
+            update_anchor = (count_success and coords.is_reference_size()
+                             and coords.is_anchor(name))
+            need_client = ((record and coords.has_context()) or update_anchor)
+            if need_client:
+                try:
+                    cx = x + box.width // 2
+                    cy = y + box.height // 2
+                    client_x, client_y = backend.to_client(cx, cy)
+                    if record and coords.has_context():
+                        coords.record(name, float(max_val), client_x, client_y)
+                    if update_anchor:
+                        coords.record_anchor(name, float(max_val), client_x, client_y)
+                except Exception as e:
+                    logger.debug(f"[坐标] 记录失败 {name}: {e}")
+
+            if with_name:
+                return name, box, float(max_val), tier
+            return box, float(max_val), tier
+
         except (OSError, ValueError) as e:
             print(f"[警告] 查找图片失败 {name}: {e}")
             continue
     return None
+
+
+def find_image_info(img_names, high=0.8, low=0.7, log_result=True,
+                    record=True, count_success=True):
+    """
+    两级匹配：同一帧上先判定 >= high，不满足再判定 >= low。
+
+    返回 (Box, score, tier) 或 None；tier 为 'high' / 'low'。
+    成功时默认清零保底计数，并在有上下文时记录元素坐标。
+    """
+    return _find_first_image(img_names, high=high, low=low,
+                             log_result=log_result, record=record,
+                             count_success=count_success, with_name=False)
+
+
+def find_first_image_info(img_names, high=0.8, low=0.7, log_result=True,
+                          record=True, count_success=True):
+    """与 find_image_info 相同，但返回 (name, Box, score, tier)，取第一个命中"""
+    return _find_first_image(img_names, high=high, low=low,
+                             log_result=log_result, record=record,
+                             count_success=count_success, with_name=True)
+
+
+def find_image(img_names, log_result=True, record=True, count_success=True,
+               high=0.8, low=0.7):
+    """兼容旧接口：返回匹配到的 Box 或 None"""
+    info = find_image_info(img_names, high=high, low=low, log_result=log_result,
+                           record=record, count_success=count_success)
+    return info[0] if info else None

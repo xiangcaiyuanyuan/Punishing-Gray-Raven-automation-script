@@ -11,9 +11,11 @@
 """
 import contextlib
 import ctypes
+from ctypes import wintypes
 import threading
 import time
 
+import numpy as np
 import pyautogui
 import pygetwindow as gw
 from PIL import Image
@@ -26,6 +28,22 @@ GAME_WINDOW_TITLE = '战双帕弥什'
 MOVE_OFFSET = 20          # 前台模式点击后的鼠标偏移，避免遮挡识别区域
 
 PW_RENDERFULLCONTENT = 0x00000002
+
+_user32 = ctypes.windll.user32
+
+
+def _win_client_origin(hwnd):
+    pt = wintypes.POINT(0, 0)
+    if _user32.ClientToScreen(ctypes.c_void_p(hwnd), ctypes.byref(pt)):
+        return pt.x, pt.y
+    return 0, 0
+
+
+def _win_client_size(hwnd):
+    rect = wintypes.RECT()
+    if _user32.GetClientRect(ctypes.c_void_p(hwnd), ctypes.byref(rect)):
+        return rect.right, rect.bottom
+    return None
 
 
 # ══════════════════════════════════════════════════
@@ -142,6 +160,37 @@ class ForegroundBackend:
     def close(self):
         pass
 
+    # ── 坐标接口 ──
+
+    def _game_hwnd(self):
+        try:
+            wins = gw.getWindowsWithTitle(GAME_WINDOW_TITLE)
+            return wins[0]._hWnd if wins else None
+        except Exception:
+            return None
+
+    def get_client_size(self):
+        hwnd = self._game_hwnd()
+        return _win_client_size(hwnd) if hwnd else None
+
+    def to_client(self, x, y):
+        hwnd = self._game_hwnd()
+        if not hwnd:
+            return int(x), int(y)
+        ox, oy = _win_client_origin(hwnd)
+        return int(x) - ox, int(y) - oy
+
+    def to_screen(self, x, y):
+        hwnd = self._game_hwnd()
+        if not hwnd:
+            return int(x), int(y)
+        ox, oy = _win_client_origin(hwnd)
+        return int(x) + ox, int(y) + oy
+
+    def click_client(self, x, y, clicks=1, interval=1):
+        sx, sy = self.to_screen(x, y)
+        self.click(sx, sy, clicks=clicks, interval=interval)
+
 
 # ══════════════════════════════════════════════════
 # 后台后端：PrintWindow 捕获 + PostMessage 输入
@@ -182,6 +231,7 @@ class BackgroundBackend:
         self._repeat_interval = 0.05
         self._last_size = None
         self._no_pause = 0
+        self._last_point = None   # 最近一次点击的客户区坐标（无图片的滚动以此为起点）
 
     # ── 窗口 ──
 
@@ -237,6 +287,24 @@ class BackgroundBackend:
 
     def close(self):
         self._hwnd = None
+
+    # ── 坐标接口 ──
+
+    def get_client_size(self):
+        hwnd = self._resolve_hwnd()
+        return self._client_size() if hwnd else None
+
+    def to_client(self, x, y):
+        return int(x), int(y)
+
+    def to_screen(self, x, y):
+        hwnd = self._resolve_hwnd()
+        if not hwnd:
+            return int(x), int(y)
+        return self._win32gui.ClientToScreen(hwnd, (int(x), int(y)))
+
+    def click_client(self, x, y, clicks=1, interval=1):
+        self.click(x, y, clicks=clicks, interval=interval)
 
     # ── 截图 ──
 
@@ -319,6 +387,7 @@ class BackgroundBackend:
         cw, ch = self._client_size()
         x = max(0, min(int(x), cw - 1))
         y = max(0, min(int(y), ch - 1))
+        self._last_point = (x, y)
         lparam = (y << 16) | x
         c = self._win32con
 
@@ -465,46 +534,91 @@ class BackgroundBackend:
         finally:
             self._post_key(hwnd, vk, down=False)
 
+    # 滚动换算：任务里的滚轮单位 → 拖拽像素；大数值滚动做“到尽头停止”检测
+    _SCROLL_PX_PER_UNIT = 1.0
+    _SCROLL_MIN_PX = 60
+    _SCROLL_MAX_PX = 700
+    _SCROLL_FEEDBACK_THRESHOLD = 2000
+
+    @staticmethod
+    def _thumb(img):
+        if img is None:
+            return None
+        return np.asarray(img.convert('L').resize((160, 100)), dtype=np.int16)
+
+    def _drag_once(self, hwnd, x, y, dy, cw, ch):
+        """在 (x, y) 按下并沿垂直方向拖动 dy 像素（Unity 滚轮走 RawInput，消息注入无效）"""
+        margin = 40
+        x = max(margin, min(int(x), cw - margin))
+        y = max(margin, min(int(y), ch - margin))
+        end_y = max(margin, min(y + int(dy), ch - margin))
+        if abs(end_y - y) < 5:
+            return False
+
+        self._cursor_to_client(hwnd, x, y)
+        time.sleep(0.15)
+        self._cursor_to_client(hwnd, x, y)   # 防止等待期间用户移动鼠标
+        time.sleep(0.05)
+
+        lparam = (y << 16) | x
+        c = self._win32con
+        self._win32gui.PostMessage(hwnd, c.WM_MOUSEMOVE, 0, lparam)
+        time.sleep(0.03)
+        self._win32gui.PostMessage(hwnd, c.WM_LBUTTONDOWN, c.MK_LBUTTON, lparam)
+
+        steps = max(5, abs(end_y - y) // 60)
+        for i in range(1, steps + 1):
+            ny = y + (end_y - y) * i // steps
+            self._cursor_to_client(hwnd, x, ny)
+            time.sleep(0.03)
+        time.sleep(0.08)
+        self._win32gui.PostMessage(hwnd, c.WM_LBUTTONUP, 0, (end_y << 16) | x)
+        time.sleep(0.15)
+        return True
+
     def scroll(self, amount, x=None, y=None):
         hwnd = self._resolve_hwnd()
-        if not hwnd:
+        if not hwnd or not amount:
             return
         cw, ch = self._client_size()
         if x is None or y is None:
-            x, y = cw // 2, ch // 2
+            # 与前台一致：无图片时在最近一次点击的位置滚动（没有则用窗口中心）
+            x, y = self._last_point if self._last_point else (cw // 2, ch // 2)
         x = max(0, min(int(x), cw - 1))
         y = max(0, min(int(y), ch - 1))
 
-        sx, sy = self._win32gui.ClientToScreen(hwnd, (x, y))
-        screen_lparam = ((sy & 0xFFFF) << 16) | (sx & 0xFFFF)
+        amount = float(amount)
+        total = max(self._SCROLL_MIN_PX, int(round(abs(amount) * self._SCROLL_PX_PER_UNIT)))
+        # 负数 = 向下滚动 → 光标向上拖；正数相反
+        sign = -1 if amount < 0 else 1
 
-        # 滚轮同样以真实鼠标的悬停位置为目标
         old_pos = self._win32api.GetCursorPos()
         try:
-            self._cursor_to_client(hwnd, x, y)
-            time.sleep(0.2)
-            self._win32gui.PostMessage(hwnd, self._win32con.WM_MOUSEMOVE, 0, (y << 16) | x)
+            prev = None
+            if abs(amount) >= self._SCROLL_FEEDBACK_THRESHOLD:
+                prev = self._thumb(self.capture())
 
-            step = 50
-            remaining = amount
-            while abs(remaining) >= step:
-                delta = step if remaining > 0 else -step
-                self._send_wheel(hwnd, delta, screen_lparam)
-                remaining -= delta
-                time.sleep(0.05)
-            if remaining != 0:
-                self._send_wheel(hwnd, remaining, screen_lparam)
-            time.sleep(0.1)
+            done = 0
+            while done < total:
+                step = min(self._SCROLL_MAX_PX, total - done)
+                if not self._drag_once(hwnd, x, y, sign * step, cw, ch):
+                    break
+                done += step
+
+                if prev is not None:
+                    cur = self._thumb(self.capture())
+                    if cur is not None and prev is not None:
+                        if float(np.abs(prev - cur).mean()) < 0.5:
+                            logger.debug('[后台] 滚动已到尽头，提前停止')
+                            break
+                        prev = cur
+        except Exception as e:
+            logger.warning(f'[后台] 拖拽滚动失败: {e}')
         finally:
             try:
                 self._win32api.SetCursorPos(old_pos)
             except Exception:
                 pass
-
-    def _send_wheel(self, hwnd, delta, lparam):
-        # 与 pyautogui 一致：dwData 直接作为滚轮增量（120 = 一格）
-        wparam = (delta & 0xFFFF) << 16
-        self._win32gui.PostMessage(hwnd, self._win32con.WM_MOUSEWHEEL, wparam, lparam)
 
     def _pause(self):
         """模拟 pyautogui.PAUSE：每个动作后留出游戏响应时间"""

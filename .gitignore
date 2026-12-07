@@ -32,3 +32,5 @@ Thumbs.db
 
 # Runtime
 *.log
+src/logs/
+logs/

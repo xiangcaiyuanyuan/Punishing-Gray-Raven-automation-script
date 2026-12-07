@@ -556,7 +556,8 @@ class StatusWindow:
                     time.sleep(0.8)
 
                     from utils.helpers import find_image
-                    still = find_image(['加载中', '升级']) is not None
+                    still = find_image(['加载中', '升级'],
+                                       record=False, count_success=False) is not None
 
                 if not still:
                     logger.info("ESC唤醒成功，恢复执行")

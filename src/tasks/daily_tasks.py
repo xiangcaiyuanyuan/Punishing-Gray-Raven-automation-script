@@ -9,7 +9,7 @@ def create_daily_tasks():
     tasks = [
         TaskBuilder.reset_menu(),
         # --- 公会签到 ---
-        TaskBuilder.choice(TaskBuilder.click('图标')),
+        TaskBuilder.click('图标'),
         TaskBuilder.click('公会'),
         TaskBuilder.check(
             image='推荐',
@@ -77,18 +77,8 @@ def create_daily_tasks():
         TaskBuilder.click('宿舍'),
         TaskBuilder.choice(TaskBuilder.click('关闭')),
         TaskBuilder.click('委托'),
-        TaskBuilder.choice(
-            TaskBuilder.combo(
-                TaskBuilder.click('归队'),
-                TaskBuilder.key_press('esc', 1)
-            )
-        ),
-        TaskBuilder.choice(
-            TaskBuilder.combo(
-                TaskBuilder.click('派遣'),
-                TaskBuilder.key_press('esc', 1)
-            ),
-        ),
+        TaskBuilder.first_click(['归队', '派遣'], clicks=4, interval=0.3),
+        TaskBuilder.key_press('esc', 1),
         TaskBuilder.choice(
             TaskBuilder.combo(
                 TaskBuilder.click('摸头'),
@@ -165,8 +155,7 @@ def create_daily_tasks():
         create_claim_task(),
         TaskBuilder.key_press('esc'),
         TaskBuilder.click('仓库'),
-        TaskBuilder.choice(TaskBuilder.click('道具')),
-
+        TaskBuilder.first_click(['道具','道具_1']),
         TaskBuilder.check(
             image = '血清_2',
             success_task = TaskBuilder.combo(
@@ -239,9 +228,7 @@ def create_daily_tasks():
         ),
 
         # --- BP奖励 ---
-        TaskBuilder.choice(
-            *[TaskBuilder.click(f'bp_{i}') for i in range(1, 20)] + [TaskBuilder.click('bp')]
-        ),
+        TaskBuilder.first_click([f'bp_{i}' for i in range(0, 20)]),
         TaskBuilder.wait(['领取_1_tmp', '领取_1', '情报', '确定_1']),
         TaskBuilder.choice(
             TaskBuilder.click('确定_1')

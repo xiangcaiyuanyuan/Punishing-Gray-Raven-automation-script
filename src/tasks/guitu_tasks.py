@@ -100,7 +100,8 @@ def create_guitu_tasks():
         TaskBuilder.loop(
             TaskBuilder.combo(
                 TaskBuilder.key_press(['ctrl', 'v']),
-                TaskBuilder.key_press('enter', press_times=2),
+                TaskBuilder.key_press('enter'),
+                TaskBuilder.key_press('enter'),
             )
         )
     )
